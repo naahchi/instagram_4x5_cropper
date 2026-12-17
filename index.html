@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#101114">
+<title>Instagram 4:5 Crop Tool</title>
+<style>
+:root{color-scheme:dark;--bg:#101114;--panel:rgba(24,26,31,.94);--line:#fff;--accent:#69d5ff}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);font-family:system-ui,-apple-system,Segoe UI,sans-serif;overscroll-behavior:none;touch-action:none}
+.app{position:fixed;inset:0;overflow:hidden;background:#101114}
+.topbar{position:absolute;z-index:5;top:env(safe-area-inset-top,0);left:0;right:0;height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:linear-gradient(#101114ee,#10111488);pointer-events:none}
+.brand{font-size:14px;font-weight:750;letter-spacing:.2px}.ratio{font-size:12px;color:#c8cbd2;background:#30333b;padding:6px 9px;border-radius:20px}
+.stage{position:absolute;inset:54px 0 142px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#photo{position:absolute;max-width:none;max-height:none;user-select:none;-webkit-user-drag:none;transform-origin:center center;display:none;touch-action:none}
+#guide{position:absolute;width:min(94vw, calc((100dvh - 220px) * .8));aspect-ratio:4/5;border:2px solid var(--line);box-shadow:0 0 0 9999px rgba(0,0,0,.48);pointer-events:none;display:none}
+#guide:before,#guide:after{content:"";position:absolute;background:rgba(255,255,255,.45)}
+#guide:before{left:33.333%;top:0;bottom:0;width:1px}
+#guide:after{top:50%;left:0;right:0;height:1px}
+.hint{position:absolute;z-index:2;bottom:10px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:11px;color:#fff;background:#0009;padding:7px 11px;border-radius:20px}
+.empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:28px;text-align:center;color:#b9bdc8;font-size:14px;line-height:1.55}
+.controls{position:absolute;z-index:6;bottom:0;left:0;right:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0));background:linear-gradient(transparent,#101114 10%,#101114);display:flex;flex-direction:column;gap:9px}
+.row{display:flex;align-items:center;justify-content:center;gap:8px}
+.btn{border:1px solid #454954;background:#252830;color:#fff;border-radius:12px;min-height:42px;padding:0 13px;font-size:13px;font-weight:650;white-space:nowrap}
+.btn.primary{background:#d9f4ff;color:#101820;border-color:#d9f4ff}
+.btn:disabled{opacity:.35}
+.btn.icon{min-width:43px;padding:0;font-size:18px}
+.zoom{display:flex;align-items:center;gap:10px;color:#c9cbd1;font-size:12px;width:100%;padding:0 4px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+#file{display:none}
+#status{font-size:11px;color:#aeb4c0;text-align:center;min-height:14px}
+@media (min-width:700px){.stage{inset:60px 0 145px}.controls{max-width:520px;left:50%;right:auto;width:100%;transform:translateX(-50%);border-radius:18px 18px 0 0}.topbar{padding:0 22px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar"><div class="brand">4:5 CROP STUDIO</div><div class="ratio">1080 × 1350 · Instagram</div></header>
+  <main class="stage" id="stage">
+    <div class="empty" id="empty">अपनी 9:16 या किसी भी रेशियो की फोटो चुनें।<br>फोटो फ्रेम के पीछे दिखेगी — उसे उंगली से खिसकाकर सेट करें।</div>
+    <img id="photo" alt="आपकी फोटो">
+    <div id="guide"></div>
+    <div class="hint" id="hint" hidden>फ्रेम के अंदर का हिस्सा ही डाउनलोड होगा</div>
+  </main>
+  <section class="controls">
+    <div class="row">
+      <button class="btn" id="choose">＋ फोटो चुनें</button>
+      <button class="btn icon" id="left" title="बाईं ओर">↶</button>
+      <button class="btn icon" id="right" title="दाईं ओर">↷</button>
+      <button class="btn icon" id="reset" title="रीसेट">⟲</button>
+    </div>
+    <div class="zoom"><span>−</span><input id="zoom" type="range" min="1" max="3" step=".01" value="1"><span>＋</span></div>
+    <div class="row">
+      <button class="btn primary" id="crop" disabled>क्रॉप करें</button>
+      <button class="btn" id="download" disabled>डाउनलोड करें</button>
+    </div>
+    <div id="status">टिप: फोटो को उंगली से ड्रैग करें और स्लाइडर से ज़ूम करें।</div>
+  </section>
+  <input id="file" type="file" accept="image/*">
+</div>
+<script>
+(()=>{
+ const stage=document.getElementById('stage'), img=document.getElementById('photo'), guide=document.getElementById('guide');
+ const file=document.getElementById('file'), empty=document.getElementById('empty'), hint=document.getElementById('hint');
+ const zoom=document.getElementById('zoom'), cropBtn=document.getElementById('crop'), downloadBtn=document.getElementById('download'), status=document.getElementById('status');
+ let source=null, scale=1, baseScale=1, x=0,y=0, startX=0,startY=0, dragging=false, lastCrop=null, rotation=0;
+ const frameW=()=>guide.getBoundingClientRect().width;
+ const frameH=()=>guide.getBoundingClientRect().height;
+ function frameSize(){
+   const maxW=Math.min(stage.clientWidth*.94,(stage.clientHeight-12)*.8);
+   guide.style.width=maxW+'px';
+ }
+ function fit(){
+   if(!source)return;
+   frameSize();
+   const fw=frameW(),fh=frameH();
+   // Cover the 4:5 guide so no blank area appears in the exported crop.
+   baseScale=Math.max(fw/img.naturalWidth,fh/img.naturalHeight);
+   scale=1;x=0;y=0;zoom.value=1;apply();
+ }
+ function apply(){
+   const w=img.naturalWidth*baseScale*scale,h=img.naturalHeight*baseScale*scale;
+   img.style.width=w+'px';img.style.height=h+'px';
+   img.style.left='50%';img.style.top='50%';
+   img.style.transform=`translate(calc(-50% + ${x}px),calc(-50% + ${y}px)) rotate(${rotation}deg)`;
+   lastCrop=null;downloadBtn.disabled=true;
+ }
+ function loadFile(f){
+   if(!f)return;
+   if(!f.type.startsWith('image/')){status.textContent='कृपया इमेज फाइल चुनें।';return;}
+   const url=URL.createObjectURL(f);
+   const test=new Image();
+   test.onload=()=>{
+     source=url;img.src=url;img.style.display='block';empty.style.display='none';guide.style.display='block';hint.hidden=false;
+     rotation=0;fit();cropBtn.disabled=false;status.textContent='फोटो तैयार है — फ्रेम में अपना पसंदीदा हिस्सा रखें।';
+   };
+   test.onerror=()=>status.textContent='यह फोटो खुल नहीं पाई। दूसरी इमेज चुनें।';
+   test.src=url;
+ }
+ document.getElementById('choose').onclick=()=>file.click();
+ file.onchange=e=>loadFile(e.target.files[0]);
+ stage.addEventListener('pointerdown',e=>{
+   if(!source || e.target===document.getElementById('empty'))return;
+   dragging=true;startX=e.clientX-x;startY=e.clientY-y;stage.setPointerCapture(e.pointerId);
+ });
+ stage.addEventListener('pointermove',e=>{if(!dragging)return;x=e.clientX-startX;y=e.clientY-startY;apply();});
+ stage.addEventListener('pointerup',()=>dragging=false);
+ stage.addEventListener('pointercancel',()=>dragging=false);
+ zoom.oninput=()=>{if(!source)return;scale=Number(zoom.value);apply();};
+ document.getElementById('reset').onclick=()=>{if(source)fit();};
+ document.getElementById('left').onclick=()=>{if(source){rotation=(rotation-90)%360;apply();}};
+ document.getElementById('right').onclick=()=>{if(source){rotation=(rotation+90)%360;apply();}};
+ function drawCrop(){
+   if(!source)return;
+   const fw=frameW(),fh=frameH(), stageRect=stage.getBoundingClientRect(),g=guide.getBoundingClientRect();
+   const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1350;
+   const ctx=canvas.getContext('2d');
+   // Work in screen coordinates relative to the guide, then map to original image pixels.
+   const imageRect=img.getBoundingClientRect();
+   const iw=img.naturalWidth,ih=img.naturalHeight;
+   const sx=(g.left-imageRect.left)/imageRect.width*iw;
+   const sy=(g.top-imageRect.top)/imageRect.height*ih;
+   const sw=fw/imageRect.width*iw,sh=fh/imageRect.height*ih;
+   // Rotation is applied to the displayed image; use an intermediate screen-sized render for exact framing.
+   const temp=document.createElement('canvas');
+   temp.width=Math.max(1,Math.round(stage.clientWidth*2));temp.height=Math.max(1,Math.round(stage.clientHeight*2));
+   const t=temp.getContext('2d');
+   const ir=img.getBoundingClientRect();
+   t.save();t.translate((ir.left-stageRect.left+ir.width/2)*2,(ir.top-stageRect.top+ir.height/2)*2);t.rotate(rotation*Math.PI/180);
+   t.drawImage(img,-ir.width, -ir.height, ir.width*2,ir.height*2);t.restore();
+   const cropX=(g.left-stageRect.left)*2,cropY=(g.top-stageRect.top)*2;
+   ctx.drawImage(temp,cropX,cropY,fw*2,fh*2,0,0,1080,1350);
+   return canvas;
+ }
+ cropBtn.onclick=()=>{
+   try{const c=drawCrop();if(!c)return;
+     c.toBlob(blob=>{if(!blob){status.textContent='क्रॉप नहीं बन पाया।';return;}
+       lastCrop=URL.createObjectURL(blob);downloadBtn.disabled=false;status.textContent='क्रॉप तैयार है — अब डाउनलोड करें।';
+     },'image/jpeg',.95);
+   }catch(err){status.textContent='क्रॉप करते समय समस्या आई।';}
+ };
+ downloadBtn.onclick=()=>{
+   if(!lastCrop)return;const a=document.createElement('a');a.href=lastCrop;a.download='instagram-4x5-1080x1350.jpg';document.body.appendChild(a);a.click();a.remove();
+ };
+ window.addEventListener('resize',()=>{if(source){frameSize();apply();}});
+})();
+</script>
+</body>
+</html>
